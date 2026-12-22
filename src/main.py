@@ -82,6 +82,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Skip the post-market-close ET time gate.",
     )
     parser.add_argument(
+        "--close-buffer-minutes",
+        type=int,
+        default=15,
+        help="Minutes to wait after NYSE close before sending (default: 15).",
+    )
+    parser.add_argument(
         "--config",
         type=str,
         default="config/portfolio.yaml",
@@ -114,7 +120,9 @@ def _resolve_target_date(args: argparse.Namespace) -> date | None:
             return None
 
         bypass_time_gate = args.force or args.skip_market_time_check or args.dry_run
-        if not bypass_time_gate and not is_after_market_close_et(trade_date):
+        if not bypass_time_gate and not is_after_market_close_et(
+            trade_date, buffer_minutes=args.close_buffer_minutes
+        ):
             logger.info(
                 "Skipping %s: US market has not closed yet (ET close buffer active).",
                 trade_date.isoformat(),
@@ -138,7 +146,9 @@ def _resolve_target_date(args: argparse.Namespace) -> date | None:
         )
         return None
 
-    if not args.force and not is_after_market_close_et(today_et, now_et=now_et):
+    if not args.force and not is_after_market_close_et(
+        today_et, now_et=now_et, buffer_minutes=args.close_buffer_minutes
+    ):
         logger.info(
             "Skipping %s: US market has not closed yet (ET close buffer active).",
             today_et.isoformat(),

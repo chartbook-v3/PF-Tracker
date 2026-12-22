@@ -1,7 +1,9 @@
 name: Daily Portfolio Report
 
 on:
-
+  schedule:
+    - cron: "0 21 * * 1-5"  # 화~토 06:00 KST (월~금 16:00 EST / 17:00 EDT) 정규 발송
+    - cron: "20 21 * * 1-5" # 화~토 06:20 KST (16:20 EST / 17:20 EDT) 지연·누락 대비 백업 재시도
   workflow_dispatch:
     inputs:
       dry_run:
@@ -56,6 +58,9 @@ jobs:
           INPUT_FORCE: ${{ inputs.force }}
         run: |
           ARGS=()
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            ARGS+=(--close-buffer-minutes 0)
+          fi
           if [ "${INPUT_DRY_RUN}" = "true" ]; then
             ARGS+=(--dry-run)
           fi
