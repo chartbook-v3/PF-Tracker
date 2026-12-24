@@ -184,8 +184,8 @@ def test_format_report_strict_one_decimal_precision() -> None:
     assert multi_decimal == [], f"Found numbers with >1 decimal place: {multi_decimal}"
 
     # Verify key 1-decimal values appear explicitly
-    assert "Port (60.6%)" in msg
-    assert "Eqty (100%)" in msg
+    assert "Port 60.6%" in msg
+    assert "Eqty 100%" in msg
     assert "1333.9" in msg
     assert "249.6" in msg
     assert "\u2191MXL+21.4%,MU+19.0%,MPWR+16.8%" in msg
@@ -193,8 +193,8 @@ def test_format_report_strict_one_decimal_precision() -> None:
     assert "Best/Worst : MXL +21.4% / CRWD -8.9%" in msg
 
 
-def test_pre_blocks_pure_ascii_and_max_36_chars_even_with_extreme_values() -> None:
-    """Every line inside <pre> blocks must be pure ASCII and <= 36 chars, even for 1333.9 and +188.6%."""
+def test_pre_blocks_pure_ascii_and_max_31_chars_even_with_extreme_values() -> None:
+    """Every line inside <pre> blocks must be pure ASCII and <= 31 chars, even for 1333.9 and +188.6."""
     msg = format_report(_make_sample_report(ann_vol=22.5, extreme_numbers=True))
 
     pre_blocks = re.findall(r"<pre>(.*?)</pre>", msg, flags=re.DOTALL)
@@ -205,10 +205,25 @@ def test_pre_blocks_pure_ascii_and_max_36_chars_even_with_extreme_values() -> No
             assert all(ord(ch) < 128 for ch in line), f"Non-ASCII in <pre>: {line!r}"
             assert len(line) <= MAX_PRE_LINE_WIDTH, f"Line > {MAX_PRE_LINE_WIDTH} chars ({len(line)}): {line!r}"
 
-    # Verify extreme values actually rendered inside holdings table
+    # Verify extreme values actually rendered inside tables
     assert "1333.9" in pre_blocks[1]
-    assert "+188.6%" in pre_blocks[1]
-    assert "+188.6%" in pre_blocks[0]
+    assert "+188.6" in pre_blocks[1]
+    assert "+188.6" in pre_blocks[0]
+
+
+def test_format_report_summarizes_many_status_notes() -> None:
+    msg = format_report(
+        _make_sample_report(
+            status_notes=[
+                "GKOS frozen at 2026-12-22",
+                "APPN frozen at 2026-12-22",
+                "BRZE frozen at 2026-12-22",
+                "CRWD frozen at 2026-12-22",
+                "MU frozen at 2026-12-22",
+            ]
+        )
+    )
+    assert "Status: 5 stale (GKOS, APPN, BRZE +2)" in msg
 
 
 def test_html_tags_balanced_and_under_telegram_limit() -> None:

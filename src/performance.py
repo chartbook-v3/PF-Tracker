@@ -63,7 +63,7 @@ def _prepare_price_frames(
     prices: PriceData,
     trade_date: date,
     required_tickers: list[str],
-) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, str]]:
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, str]]:
     """Copy price DataFrames, validate coverage, detect NaNs/staleness, and forward-fill."""
     close_df = prices.close.copy()
     adj_df = prices.adj_close.copy()
@@ -75,6 +75,7 @@ def _prepare_price_frames(
 
     close_df = close_df.sort_index()
     adj_df = adj_df.sort_index()
+    raw_missing_mask = adj_df.isna()
 
     if trade_date not in adj_df.index:
         latest = adj_df.index[-1].isoformat() if len(adj_df.index) > 0 else "none"
@@ -96,7 +97,7 @@ def _prepare_price_frames(
 
     close_df = close_df.ffill()
     adj_df = adj_df.ffill()
-    return close_df, adj_df, stale
+    return close_df, adj_df, raw_missing_mask, stale
 
 
 def _compute_max_dd_pct(nav_series: list[float]) -> float:
@@ -296,7 +297,9 @@ class PerformanceEngine:
         Pure computation: never creates or modifies any files on disk.
         """
         all_tickers = self.config.all_tickers()
-        close_df, adj_df, stale_tickers = _prepare_price_frames(prices, trade_date, all_tickers)
+        close_df, adj_df, raw_missing_mask, stale_tickers = _prepare_price_frames(
+            prices, trade_date, all_tickers
+        )
         price_dates: list[date] = list(adj_df.index)
 
         inception_dt = date.fromisoformat(self.config.inception_date)
@@ -441,13 +444,16 @@ class PerformanceEngine:
             eqty_nav_prev = eqty_nav
             bench_nav_prev = dict(bench_nav)
 
-            # Build previous-day adjusted close map (prefer price frame on prev_date, fallback to state)
+            # Build previous-day adjusted close map.
+            # Prefer persisted last_adj_close when available so 1D holding returns stay
+            # mathematically consistent with port_nav_prev (avoiding 0.0% contradictions
+            # if a prior run used forward-filled prices).
             prev_adj_map: dict[str, float] = {}
             for tkr in all_tickers:
-                if prev_date in adj_df.index and pd.notna(adj_df.loc[prev_date, tkr]):
-                    prev_adj_map[tkr] = float(adj_df.loc[prev_date, tkr])
-                elif tkr in last_adj_close:
+                if tkr in last_adj_close and last_adj_close[tkr] > 0:
                     prev_adj_map[tkr] = float(last_adj_close[tkr])
+                elif prev_date in adj_df.index and pd.notna(adj_df.loc[prev_date, tkr]):
+                    prev_adj_map[tkr] = float(adj_df.loc[prev_date, tkr])
 
             # Check for scheduled rebalance snapshot effective in (prev_date, curr_date]
             rebalance_snap = self._find_rebalance_snapshot(prev_date, curr_date, active_snapshot_date)
@@ -554,7 +560,10 @@ class PerformanceEngine:
                 entry_px = holding_entry_adj_close[tkr]
                 d_ret = (curr_px / prev_px - 1.0) * 100.0 if prev_px > 0 else 0.0
                 c_ret = (curr_px / entry_px - 1.0) * 100.0 if entry_px > 0 else 0.0
-                status = "FROZEN" if tkr in stale_tickers else "ACTIVE"
+                is_frozen_today = bool(raw_missing_mask.loc[curr_date, tkr]) or (
+                    curr_date == trade_date and tkr in stale_tickers
+                )
+                status = "FROZEN" if is_frozen_today else "ACTIVE"
                 holdings_unsorted.append(
                     HoldingSnapshot(
                         ticker=tkr,

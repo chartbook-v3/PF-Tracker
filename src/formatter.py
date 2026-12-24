@@ -9,7 +9,7 @@ import re
 from src.models import DailyReportData, HoldingSnapshot, PerformanceSummary
 
 MAX_TELEGRAM_LENGTH = 4096
-MAX_PRE_LINE_WIDTH = 36
+MAX_PRE_LINE_WIDTH = 31
 
 # Comprehensive regex blocking Unicode emojis, pictographs, dingbats,
 # symbol arrows, variation selectors, ZWJ, keycaps, and regional/subdivision flags.
@@ -62,6 +62,29 @@ def _fmt_num(value: float) -> str:
     return f"{_normalize_zero(value):.1f}"
 
 
+def _fmt_signed_num(value: float) -> str:
+    """Format a signed number strictly to 1 decimal place without trailing '%'."""
+    return f"{_normalize_zero(value):+.1f}"
+
+
+def _fmt_weight_cell(value: float) -> str:
+    """Format a weight percentage into <=4 chars (e.g. '7.2', '36.9', '100')."""
+    val = _normalize_zero(value)
+    if val >= 99.95:
+        return "100"
+    return f"{val:.1f}"
+
+
+def _fmt_close_cell(value: float | None) -> str:
+    """Format close price into <=6 chars (1 decimal below 10,000)."""
+    if value is None:
+        return "-"
+    val = _normalize_zero(value)
+    if abs(val) >= 9999.95:
+        return f"{val:.0f}"
+    return f"{val:.1f}"
+
+
 def _fmt_unsigned_pct(value: float) -> str:
     """Format an unsigned percentage strictly to 1 decimal place."""
     return f"{_normalize_zero(value):.1f}%"
@@ -92,27 +115,29 @@ def _assert_pre_block_constraints(lines: list[str], block_name: str) -> None:
 
 
 def _format_perf_label(perf: PerformanceSummary, invested_pct: float | None = None) -> str:
-    """Build a compact <=12-char ASCII label for the performance summary table."""
+    """Build a compact <=10-char ASCII label for the performance summary table."""
     if invested_pct is not None:
         if abs(invested_pct - 100.0) < 0.05:
-            return "Port (100%)"
-        return f"Port ({_fmt_unsigned_pct(invested_pct)})"
+            return "Port 100%"
+        return f"Port {_fmt_unsigned_pct(invested_pct)}"
     label = perf.metric.strip()
-    if label == "Eqty (100.0%)":
-        label = "Eqty (100%)"
-    return label[:12]
+    if label in ("Eqty (100%)", "Eqty (100.0%)"):
+        return "Eqty 100%"
+    if label.startswith("Alpha vs "):
+        return "vs " + label[len("Alpha vs "):]
+    return label[:10]
 
 
 def _render_perf_row(label: str, perf: PerformanceSummary) -> str:
-    d1 = _fmt_signed_pct(perf.daily_pct)
-    mtd = _fmt_signed_pct(perf.mtd_pct)
-    cum = _fmt_signed_pct(perf.cum_pct)
-    return f"{label:<12} {d1:>7} {mtd:>7} {cum:>7}"
+    d1 = _fmt_signed_num(perf.daily_pct)
+    mtd = _fmt_signed_num(perf.mtd_pct)
+    cum = _fmt_signed_num(perf.cum_pct)
+    return f"{label:<10} {d1:>6} {mtd:>6} {cum:>6}"
 
 
 def _build_performance_table(report: DailyReportData) -> str:
-    header = f"{'Metric':<12} {'1D':>7} {'MTD':>7} {'Cumul':>7}"
-    divider = "-" * 36
+    header = f"{'Metric(%)':<10} {'1D':>6} {'MTD':>6} {'Cum':>6}"
+    divider = "-" * 31
     lines: list[str] = [
         header,
         divider,
@@ -142,16 +167,16 @@ def _render_holding_row(
     cum_pct: float,
 ) -> str:
     tkr = ticker.upper().strip()[:5]
-    wt = _fmt_unsigned_pct(weight_pct)
-    close_str = "-" if close_value is None else _fmt_num(close_value)
-    d1 = _fmt_signed_pct(daily_pct)
-    cum = _fmt_signed_pct(cum_pct)
-    return f"{tkr:<5} {wt:>5} {close_str:>7} {d1:>7} {cum:>7}"
+    wt = _fmt_weight_cell(weight_pct)
+    close_str = _fmt_close_cell(close_value)
+    d1 = _fmt_signed_num(daily_pct)
+    cum = _fmt_signed_num(cum_pct)
+    return f"{tkr:<5} {wt:>4} {close_str:>6} {d1:>6} {cum:>6}"
 
 
 def _build_holdings_table(report: DailyReportData) -> str:
-    header = f"{'Tkr':<5} {'Wt':>5} {'Close':>7} {'1D':>7} {'Cum':>7}"
-    divider = "-" * 35
+    header = f"{'Tkr':<5} {'Wt%':>4} {'Close':>6} {'1D%':>6} {'Cum%':>6}"
+    divider = "-" * 31
     lines: list[str] = [header, divider]
 
     cash_entry: HoldingSnapshot | None = None
@@ -246,8 +271,14 @@ def format_report(report: DailyReportData) -> str:
         html.escape(best_worst_line),
     ]
     if report.status_notes:
-        status_text = "; ".join(note.strip() for note in report.status_notes if note.strip())
-        if status_text:
+        clean_notes = [note.strip() for note in report.status_notes if note.strip()]
+        if clean_notes:
+            if len(clean_notes) <= 3:
+                status_text = "; ".join(clean_notes)
+            else:
+                tickers = [n.split()[0] for n in clean_notes]
+                preview = ", ".join(tickers[:3])
+                status_text = f"{len(clean_notes)} stale ({preview} +{len(clean_notes) - 3})"
             breadth_lines.append(html.escape(f"Status: {status_text}"))
 
     message = "\n\n".join(
