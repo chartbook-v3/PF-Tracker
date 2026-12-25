@@ -36,6 +36,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 0
 
       - name: Set up Python 3.11
@@ -57,6 +58,7 @@ jobs:
           INPUT_TARGET_DATE: ${{ inputs.target_date }}
           INPUT_FORCE: ${{ inputs.force }}
         run: |
+          git fetch origin main && git reset --hard origin/main
           ARGS=()
           if [ "${{ github.event_name }}" = "schedule" ]; then
             ARGS+=(--close-buffer-minutes 0)
@@ -80,8 +82,12 @@ jobs:
           git add data/
           if ! git diff --staged --quiet; then
             git commit -m "chore(data): update daily portfolio NAV [skip ci]"
-            git pull --rebase origin "${GITHUB_REF_NAME}"
-            git push origin "HEAD:${GITHUB_REF_NAME}"
+            if git pull --rebase origin "${GITHUB_REF_NAME}"; then
+              git push origin "HEAD:${GITHUB_REF_NAME}"
+            else
+              git rebase --abort || true
+              exit 1
+            fi
           else
             echo "No data changes to commit."
           fi
